@@ -10,7 +10,7 @@ request middleware, user session, or product resource authorization.
 This package is distributed through immutable GitHub tags:
 
 ```bash
-npm install github:andrewpopov/api-access-kit#v0.9.0
+npm install github:andrewpopov/api-access-kit#v0.9.1
 ```
 
 ## Quick start
@@ -328,34 +328,36 @@ what a block means. One consumer might map these commands to CRDT transactions;
 another can adapt them to a different authoritative engine. Its fingerprint
 uses canonical JSON, so equivalent object key ordering safely replays.
 
-## API reference
+## API
 
 Every export below is derived directly from `src/index.ts` and `src/commands.ts`.
 
 ### Functions
 
-| Export | Purpose |
+Every signature is copied from `src/index.ts` and `src/commands.ts`. "Throws" lists the `Error` messages the function raises; `requireText` failures read `<label> must not be empty.`
+
+| Export | Signature and behavior |
 | --- | --- |
-| `defineApiScopes` | Define a finite, application-owned scope vocabulary with exact matching (`has`/`assert`). |
-| `defineApiAccessPepperRing` | Validate a named pepper key ring (rejects empty, blank, duplicate, or too-short values) before issuance/authentication. |
-| `issueApiAccessCredential` | Issue a new opaque credential once; returns the storage-safe credential plus the one-time secret. |
-| `issueReplacementApiAccessCredential` | Issue fresh material for an active credential, preserving its owner, scopes, workspace, and expiry. |
-| `runApiAccessCredentialLifecycleConformance` | Exercise a host lifecycle store adapter against the portable contract; disposable fixture only. |
-| `hashApiAccessSecret` | Deterministic hash of a secret + pepper for a given hash version. |
-| `verifyApiAccessSecret` | Constant-time comparison of a secret against a stored hash. |
-| `parseApiAccessSecret` | Parse a raw credential string into its public id and random secret segment. |
-| `authenticateApiAccessCredential` | Indexed public-id lookup, constant-time secret verification, and lifecycle check. |
-| `getApiAccessCredentialStatus` | Compute `ACTIVE` / `REVOKED` / `EXPIRED` / `INVALID` from a credential's lifecycle fields. |
-| `formatApiAccessCredentialMask` | Build a safe, human-readable masked display string from a prefix and credential id. |
-| `authorizeApiAccess` | Evaluate lifecycle status, exact scope, and workspace binding. |
-| `toApiAccessCredentialMetadata` | Strip `secretHash` from a credential to produce list-safe metadata. |
-| `isSupportedHashVersion` | Type guard for whether a string is a supported hash version. |
-| `createApiAccessPrincipalBinding` | Create a validated, immutable `ApiAccessPrincipalBinding`. |
-| `defineApiCommands` | Define a finite, versioned command operation vocabulary with exact matching and envelope validation. |
-| `evaluateApiCommandPrecondition` | Optimistic-concurrency check: reject a stale `expectedVersion` before mutation. |
-| `createApiCommandFingerprint` | Canonical-JSON fingerprint of a command envelope, for idempotency comparison. |
-| `evaluateApiCommandIdempotency` | Resolve `APPLY` / `REPLAY` / `REJECT` against a stored idempotency record. |
-| `createApiCommandReceipt` | Build a storage-safe receipt for a host's idempotency ledger. |
+| `defineApiScopes` | `(scopes: readonly Scopes[]) => DefinedApiScopes<Scopes>`: finite, application-owned vocabulary, exact matching, deduplicated, frozen; `has(scope)` is a type guard, `assert(scope)` returns it. Throws `At least one API scope is required.` and `Unknown API scope: <scope>` (from `assert`). |
+| `defineApiAccessPepperRing` | `(peppers: readonly ApiAccessPepper[]) => DefinedApiAccessPepperRing`: validates a named pepper ring. Throws `At least one API credential pepper is required.`, `Duplicate credential pepper version: <v>`, blank version, or a pepper shorter than `MIN_API_ACCESS_PEPPER_LENGTH` (`Credential pepper must be at least 16 characters.`). |
+| `issueApiAccessCredential` | `(input: IssueApiAccessCredentialInput) => IssuedApiAccessCredential`: `hashVersion` defaults to `DEFAULT_API_ACCESS_HASH_VERSION`, `secretBytes` to `32` (integer, `16..MAX_API_ACCESS_SECRET_BYTES`). The one-time secret is `<prefix><id>.<entropy>`. Throws on a blank owner, prefix or pepper version, a prefix with characters outside letters, digits, `_` and `-`, an unsupported hash version, a bad `secretBytes`, no scopes, or a credential longer than `MAX_RAW_CREDENTIAL_LENGTH`. |
+| `issueReplacementApiAccessCredential` | `(input: IssueReplacementApiAccessCredentialInput) => IssuedApiAccessCredential`: fresh material for an active credential, keeping owner, scopes, workspace and expiry. Throws `Only an active API credential can be replaced.` |
+| `runApiAccessCredentialLifecycleConformance` | `(input: ApiAccessCredentialLifecycleConformanceInput) => Promise<ApiAccessCredentialLifecycleConformanceResult>`: exercises a host lifecycle store (replace, revoke, touch last-used) against the portable contract; disposable fixture only. Throws `Conformance ...` errors naming the violated step. |
+| `hashApiAccessSecret` | `(secret, pepper, hashVersion = DEFAULT_API_ACCESS_HASH_VERSION) => string`: v1 is SHA-256 over `pepper\0secret`, v2 is HMAC-SHA256 keyed by the pepper, both base64url. Throws `Unsupported hash version "<v>".` |
+| `verifyApiAccessSecret` | `(secret, storedHash, pepper, hashVersion) => boolean`: constant-time comparison. |
+| `parseApiAccessSecret` | `(secret, prefix) => { id, secret } \| undefined`: splits `<prefix><id>.<entropy>`; `undefined` when malformed. |
+| `authenticateApiAccessCredential` | `(input: AuthenticateApiAccessCredentialInput) => Promise<ApiAccessAuthentication>`: id lookup via `input.store.findById`, constant-time secret check, lifecycle check. Returns `{ ok: false, reason }` for every ordinary failure; see *Reason codes*. |
+| `getApiAccessCredentialStatus` | `(credential, now = new Date()) => 'ACTIVE' \| 'REVOKED' \| 'EXPIRED' \| 'INVALID'` from `revokedAt` and `expiresAt`. |
+| `formatApiAccessCredentialMask` | `(prefix, credentialId) => string`: masked display string. Throws `Credential prefix or id is malformed.` |
+| `authorizeApiAccess` | `(credential, request: ApiAccessRequest) => ApiAccessDecision`: lifecycle status, exact scope and workspace binding; does not throw for a deny. |
+| `toApiAccessCredentialMetadata` | `(credential) => Omit<ApiAccessCredential, 'secretHash'>`: frozen, list-safe copy. |
+| `isSupportedHashVersion` | `(value: string) => value is ApiAccessHashVersion`. |
+| `createApiAccessPrincipalBinding` | `(input: CreateApiAccessPrincipalBindingInput) => ApiAccessPrincipalBinding`: immutable binding of a credential to the principal that resource authorization runs against. Throws on blank credential id, issuer id, principal type or principal id. |
+| `defineApiCommands` | `(operations: readonly Operation[]) => DefinedApiCommands<Operation>`: finite versioned operation vocabulary with envelope validation. Throws `At least one API command is required.`, `Unsupported API command version.`, `Unknown API command operation.`, `API command resource is required.`, `API command idempotency key must be 8-200 characters.`, `API command payload must be a JSON object.`, `API command expected version must be a string.` |
+| `evaluateApiCommandPrecondition` | `(expectedVersion: string \| undefined, actualVersion: string) => ApiCommandPrecondition`: `{ allowed: true }` when no expected version or equal, else `{ allowed: false, reason: 'VERSION_CONFLICT', expectedVersion, actualVersion }`. Throws on a blank `actualVersion`. |
+| `createApiCommandFingerprint` | `(command) => string`: `sha256:<hex>` over canonical JSON of `v`, `operation`, `resource`, `payload` and `expectedVersion`; key order does not matter. |
+| `evaluateApiCommandIdempotency` | `(command, existing: ApiCommandIdempotencyRecord \| undefined) => ApiCommandIdempotency`: `APPLY` with no record, `REPLAY` (with the stored receipt) on the same fingerprint, `REJECT` with `IDEMPOTENCY_KEY_REUSED` otherwise. |
+| `createApiCommandReceipt` | `(command, { commandId, version, outcome? }) => ApiCommandReceipt`: `outcome` defaults to `APPLIED`; frozen. Throws on a blank `commandId` or `version`. |
 
 ### Constants
 
